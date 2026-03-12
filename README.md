@@ -46,15 +46,13 @@ This optimizer goes far beyond simple memory counting. It ingests profiling data
 * 🔀**Zero-Overhead Casting (Smoothness):** Utilizes absolute-value linearizations to prevent abrupt numerical precision jumps between adjacent layers, eliminating data-bus conversion bottlenecks.
 * 🚫**Hardware Incompatibilities:** Hard logical constraints that prevent the assignment of unsupported mathematical operations to specific NPUs/Accelerators.
 
-🚧 Project Roadmap
+## 🚧 Project Roadmap
 This project is currently under active development. Upcoming milestones include:
 
-[x] Mathematical formulation and constraint definition.
+- [x] Mathematical formulation and constraint definition. Waiting for professor approval.
 
-[x] Theoretical stability analysis. Waiting for professor approval.
+- [ ] Core MILP model implementation in Python using gurobipy.
 
-[ ] Core MILP model implementation in Python using gurobipy.
+- [ ] Data ingestion pipeline utilizing pandas for network profiling datasets.
 
-[ ] Data ingestion pipeline utilizing pandas for network profiling datasets.
-
-[ ] Experimental validation and generation of Pareto frontiers.
+- [ ] Experimental validation and generation of Pareto frontiers.
