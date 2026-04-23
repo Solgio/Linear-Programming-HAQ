@@ -46,6 +46,25 @@ This optimizer goes far beyond simple memory counting. It ingests profiling data
 * 🔀**Zero-Overhead Casting (Smoothness):** Utilizes absolute-value linearizations to prevent abrupt numerical precision jumps between adjacent layers, eliminating data-bus conversion bottlenecks.
 * 🚫**Hardware Incompatibilities:** Hard logical constraints that prevent the assignment of unsupported mathematical operations to specific NPUs/Accelerators.
 
+## 📁 Dataset-Driven Thresholds
+
+Global thresholds are stored directly inside each CSV file (not hardcoded in Python). The notebook reads and validates them before building the MILP.
+
+Each row now includes the following scenario columns:
+
+- `Activation_MB`
+- `IS_COMPATIBLE`
+- `SRAM_MAX_MB`
+- `MAX_MEMORY_MB`
+- `MAX_LATENCY_MS`
+- `LVL_MAX_S`
+- `DELTA_MAX`
+- `PARETO_LAT_START_MS`
+- `PARETO_LAT_END_MS`
+- `PARETO_LAT_STEP_MS`
+
+Expected convention: each threshold column must have a single unique value within the same CSV file. This allows changing scenarios per architecture dataset without modifying the model code.
+
 ## 🚧 Project Roadmap
 This project is currently under active development. Upcoming milestones include:
 

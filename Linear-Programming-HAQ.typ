@@ -85,6 +85,34 @@ Reducing precision entails an inevitable degradation of accuracy and introduces 
 - $"Lvl"^S_"max"$: Maximum quantization level allowed for critical layers in $S$.
 - $Delta_"max"$: Maximum numerical jump tolerated between consecutive layers.
 
+== Dataset CSV Schema
+Each CSV file contains both layer-wise profiling data and global scenario thresholds. Threshold columns are expected to have a single unique value within each dataset.
+
+#table(
+  columns: (2fr, 3fr),
+  align: (left, left),
+  inset: 6pt,
+  stroke: 0.5pt,
+  [CSV Column], [Role in the model],
+  [Layer], [Layer identifier $i$],
+  [Precision], [Candidate format $j$ (FP32, FP16, INT8, INT4)],
+  [Level], [Integer encoding of level $"Lvl"_j$],
+  [Memory_MB], [Parameter $M_(i j)$],
+  [Latency_ms], [Parameter $T_(i j)$],
+  [Degradation], [Parameter $D_(i j)$],
+  [Is_Sensitive], [Flag for membership in critical subset $S$],
+  [Activation_MB], [Parameter $A_(i j)$ used in the peak-memory constraint],
+  [IS_COMPATIBLE], [Boolean compatibility flag for pair $(i,j)$],
+  [SRAM_MAX_MB], [Global threshold $"SRAM"_"max"$],
+  [MAX_MEMORY_MB], [Global threshold $M_"max"$],
+  [MAX_LATENCY_MS], [Global threshold $T_"max"$],
+  [LVL_MAX_S], [Global threshold $"Lvl"^S_"max"$],
+  [DELTA_MAX], [Global threshold $Delta_"max"$],
+  [PARETO_LAT_START_MS], [Initial bound of Pareto sweep],
+  [PARETO_LAT_END_MS], [Final bound of Pareto sweep],
+  [PARETO_LAT_STEP_MS], [Step of Pareto sweep]
+)
+
 = Decision Variables
 $x_(i j) in {0, 1} quad forall i in L, j in P$
 Takes value 1 if precision $j$ is assigned to layer $i$, 0 otherwise.
@@ -112,7 +140,7 @@ $sum_(j in P) "Lvl"_j x_(i j) - sum_(j in P) "Lvl"_j x_((i+1) j) <= Delta_"max" 
 $sum_(j in P) "Lvl"_j x_((i+1) j) - sum_(j in P) "Lvl"_j x_(i j) <= Delta_"max" quad forall i in {1, ..., N-1} $
 
 *6. Peak Working Memory (SRAM bottleneck):*
-$A_((i-1) k) x_((i-1) k) + M_(i j) x_(i j) + A_(i j) x_(i j) <= "SRAM"_"max" quad forall i in L, forall k,j in P$
+$sum_(k in P) A_((i-1) k) x_((i-1) k) + sum_(j in P) (M_(i j) + A_(i j)) x_(i j) <= "SRAM"_"max" quad forall i in {2, ..., N}$
 
 *7. Hardware Incompatibility:*
 $x_(i j) = 0 quad forall (i, j) in U$
@@ -124,12 +152,16 @@ $x_(i j) = 0 quad forall (i, j) in U$
 == Methodological Note on Datasets
 The topological and performance profiles used for validating the mathematical model (e.g., ResNet, MobileNet, TinyBERT, YOLO-Micro) are based on synthetic datasets specifically generated for this study. The exact extraction of the memory footprint and latency per single layer on real hardware would require the use of _low-level profiling_ frameworks (such as NVIDIA TensorRT or Apache TVM), which fall outside the strictly mathematical scope of this Operations Research project. However, the synthesized parameters accurately reflect empirical dynamics known in the literature: memory scalability as precision varies, the non-linear latency overhead due to _unpacking_ operations, and the marked hypersensitivity to degradation of specific architectural layers (such as Attention in Transformers or Classifiers in CNNs). The use of these controlled scenarios allows for fully stressing the MILP constraints and validating the solver's behavior in a mathematically coherent and realistic environment.
 
+In the executable code, operational thresholds ($M_"max"$, $T_"max"$, $"Lvl"^S_"max"$, $Delta_"max"$, and Pareto sweep bounds) are handled as *data* and read directly from the CSV files. Each dataset therefore contains both layer-wise profiling values and global scenario parameters, preserving the separation between mathematical model and data instance.
+
 == Software Infrastructure
 The software infrastructure was developed in Python, separating data management (`pandas`) from the optimization engine (`gurobipy`). This allows the MILP to dynamically adapt to any network topology (CNN, Transformer).\
 Furthermore, the `matplotlib` and `seaborn` libraries were used for visualizing the results, with particular attention to clarity and the effective communication of trade-offs.
 
 == Parameter Calibration: Physical and Architectural Justification
 The values assigned to the model parameters are not purely speculative, but derive from precise hardware restrictions and peculiarities inherent to Machine Learning:
+
+For engineering consistency, these values are not hardcoded in the Python source: they are defined in the datasets and validated on load (single unique value per threshold column within each file).
 
 - *Hardware Budget ($M_"max"$, $T_"max"$):* Memory and latency limits were calibrated to simulate real Edge device profiles. For example, a limit $M_"max" = 60.0$ MB reflects the capabilities of a high-end IoT microcontroller (e.g., STM32H7 series), while raising it to $130.0$ MB simulates a neural coprocessor (NPU) for smartphones. Setting budgets so closely to physical reality significantly restricts the feasible space, increasing the risk of degeneracy in the polytope vertices. In this context, the strict application of Bland's rule proves fundamental in guiding the Simplex out of any algorithmic stalls.
 - *Sensitivity Threshold ($"Lvl"^S_"max" = 1$):* The choice to limit the compression of critical layers (such as Attention in Transformers or Classifier Heads in CNNs) to level 1 (FP16) rests on well-documented empirical foundations in the literature. Integer formats (INT8/INT4) destroy gradients and the representation of non-uniform distributions typical of these layers, causing a phenomenon known as _catastrophic forgetting_. The constraint guarantees that the logical "brain" of the network remains mathematically intact.
@@ -177,13 +209,19 @@ model.setObjective(x.prod(deg_dict), GRB.MINIMIZE)
 This executes a vectorized scalar product, optimizing the construction of the solver's internal sparse matrix and accelerating the presolve phase.
 
 *2. Dynamic Management of Subsets (Sensitive Layers)*\
-The code avoids _hardcoded_ constants by dynamically filtering the subset $S$ of critical layers from the dataset:
+The code avoids _hardcoded_ constants on two fronts: it dynamically filters the subset $S$ of critical layers and reads global thresholds directly from the dataset:
 ```python
+required_threshold_cols = ['MAX_MEMORY_MB', 'MAX_LATENCY_MS', 'LVL_MAX_S', 'DELTA_MAX']
+MAX_MEMORY_MB = get_unique_threshold(df, 'MAX_MEMORY_MB', float)
+MAX_LATENCY_MS = get_unique_threshold(df, 'MAX_LATENCY_MS', float)
+LVL_MAX_S = get_unique_threshold(df, 'LVL_MAX_S', int)
+DELTA_MAX = get_unique_threshold(df, 'DELTA_MAX', int)
+
 sensitive_layers = df[df['Is_Sensitive']].index.get_level_values('Layer').unique()
 for i in sensitive_layers:
     model.addConstr(gp.quicksum(lvl_dict[i, j] * x[i, j] for j in precisions) <= LVL_MAX_S)
 ```
-This keeps the model generalizable to any input architecture.
+This keeps the model generalizable to any input architecture and makes numeric limits part of the data instance.
 
 *3. Linearization of the Absolute Value (Smoothness Constraints)*\
 To limit the precision jump $|"Lvl"_"curr" - "Lvl_""next"| <= Delta_"max"$, the non-linear inequality was split into two specular constraints:
@@ -194,9 +232,13 @@ model.addConstr(lvl_next - lvl_curr <= DELTA_MAX, name=f"Smooth_Neg_{l_curr}")
 This ensures that the solution space remains a convex polytope, a requirement to preserve the problem's MILP nature.
 
 *4. Implementation of the Epsilon-Constraint Method (Pareto Frontier)*\
-To trace the Pareto Frontier, the code does not solve a combined multi-objective problem, but elegantly implements the *Epsilon-Constraint Method*. The objective function remains rigidly focused on a single metric (minimizing accuracy degradation), while the other competing parameter (latency) is treated as a capacity constraint that is progressively tightened (from 30 ms downwards) through an iterative loop:
+To trace the Pareto Frontier, the code does not solve a combined multi-objective problem, but elegantly implements the *Epsilon-Constraint Method*. The objective function remains rigidly focused on a single metric (minimizing accuracy degradation), while the other competing parameter (latency) is treated as a capacity constraint that is progressively tightened through a data-parameterized iterative loop:
 ```python
-for latenza_target in np.arange(30.0, 10.0, -1.0):
+PARETO_LAT_START_MS = get_unique_threshold(df, 'PARETO_LAT_START_MS', float)
+PARETO_LAT_END_MS = get_unique_threshold(df, 'PARETO_LAT_END_MS', float)
+PARETO_LAT_STEP_MS = get_unique_threshold(df, 'PARETO_LAT_STEP_MS', float)
+
+for latenza_target in np.arange(PARETO_LAT_START_MS, PARETO_LAT_END_MS, PARETO_LAT_STEP_MS):
     # ... iterazione del modello ...
     model.addConstr(x.prod(lat_dict) <= latenza_target)
 ```
